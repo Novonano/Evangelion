@@ -1,0 +1,219 @@
+{
+  "recipe_name": "Nov18",
+  "objective_mode": "precisao",
+  "winner_id": "M4_Consenso_Huber_Limiar__P3",
+  "winner_prep": {
+    "name": "P3_Ratio_LocalLin",
+    "primary_channel": "red",
+    "baseline_window": [
+      0.5,
+      1.5
+    ],
+    "norm_mode": "ratio",
+    "smoother": "local_linear_1.0",
+    "despike": true
+  },
+  "winner_model_name": "M4_Consenso_Huber_Limiar",
+  "beat_fixed_clock": false,
+  "occam_applied": false,
+  "profile": {
+    "n_trials": 9,
+    "available_channels": [
+      "red",
+      "green",
+      "blue"
+    ],
+    "primary_channel": "red",
+    "primary_sign": 1.0,
+    "primary_gain_at_cut": 0.7935827169593219,
+    "primary_cv_at_cut_pct": 7.097953690002466,
+    "best_baseline_window": [
+      0.5,
+      1.5
+    ],
+    "cut_mean_rel": 29.90777777777778,
+    "cut_std_rel": 5.748315265802818,
+    "cut_min_rel": 23.56,
+    "cut_max_rel": 42.98,
+    "n_days": 0,
+    "days_list": [],
+    "validation_mode": "LOO",
+    "quantization_step_min": 5.0,
+    "outlier_trials": [],
+    "onset_cv_pct": 37.88072042070791,
+    "use_onset_candidates": true,
+    "warnings": [
+      "Anotação de corte parece quantizada de 5 em 5 min (ruído mínimo inevitável de ±2,5 min).",
+      "Sem identificação de múltiplos dias/lotes: validação via LOO (validar depois em dia novo)."
+    ],
+    "channel_scores": {
+      "red": {
+        "mean_at_cut": 1.793582716959322,
+        "std_at_cut": 0.12730767064166068,
+        "gain": 0.7935827169593219,
+        "cv_pct": 7.097953690002466,
+        "snr": 36.041996845096286,
+        "score": 0.4038434763266301
+      },
+      "green": {
+        "mean_at_cut": 1.1202944160259203,
+        "std_at_cut": 0.04151216978288625,
+        "gain": 0.12029441602592028,
+        "cv_pct": 3.705469668423821,
+        "snr": 20.85589265056484,
+        "score": 0.10013429318678285
+      },
+      "blue": {
+        "mean_at_cut": 0.9294684978236512,
+        "std_at_cut": 0.026169092498671456,
+        "gain": 0.07053150217634885,
+        "cv_pct": 2.815489988089574,
+        "snr": 7.654620557120315,
+        "score": 0.054062904229486564
+      }
+    }
+  },
+  "alerts": [
+    "Anotação de corte parece quantizada de 5 em 5 min (ruído mínimo inevitável de ±2,5 min).",
+    "Sem identificação de múltiplos dias/lotes: validação via LOO (validar depois em dia novo).",
+    "ALERTA: Melhor modelo sensorial (M4_Consenso_Huber_Limiar__P3, score=5.13) não superou o Relógio Fixo (score=4.71). Verificar sinal do sensor ou variabilidade da anotação."
+  ],
+  "ranking": [
+    {
+      "candidate_id": "M0_Relogio_Fixo__P1",
+      "prep_name": "P1_Ratio_SMA",
+      "model_name": "M0_Relogio_Fixo",
+      "complexity_rank": 0,
+      "is_baseline": true,
+      "causality_passed": true,
+      "mae_alarm": 4.009444444444446,
+      "bias": -0.0994444444444448,
+      "mae_h2": 3.9605555555555583,
+      "p90_err": 7.602000000000004,
+      "max_err": 13.23,
+      "within_1m_pct": 44.44444444444444,
+      "miss_pct": 66.66666666666666,
+      "penalized_err": 41.49666666666667,
+      "composite_score": 4.713288888888892
+    },
+    {
+      "candidate_id": "M4_Consenso_Huber_Limiar__P3",
+      "prep_name": "P3_Ratio_LocalLin",
+      "model_name": "M4_Consenso_Huber_Limiar",
+      "complexity_rank": 4,
+      "is_baseline": false,
+      "causality_passed": true,
+      "mae_alarm": 4.577259691975889,
+      "bias": 0.6980884545209034,
+      "mae_h2": 4.370455074240204,
+      "p90_err": 7.639843801868739,
+      "max_err": 12.730000000000004,
+      "within_1m_pct": 22.22222222222222,
+      "miss_pct": 88.88888888888889,
+      "penalized_err": 54.74777777777778,
+      "composite_score": 5.127735128633754
+    },
+    {
+      "candidate_id": "M3_KNN_Trajetoria__P1_Ratio",
+      "prep_name": "P1_Ratio_SMA",
+      "model_name": "M3_KNN_Trajetoria",
+      "complexity_rank": 3,
+      "is_baseline": false,
+      "causality_passed": true,
+      "mae_alarm": 4.355802764517501,
+      "bias": -2.7021526914923157,
+      "mae_h2": 4.3284961118573895,
+      "p90_err": 10.186639641635333,
+      "max_err": 13.73,
+      "within_1m_pct": 0.0,
+      "miss_pct": 55.55555555555556,
+      "penalized_err": 35.82888888888889,
+      "composite_score": 5.513778144143034
+    },
+    {
+      "candidate_id": "M5_Huber_Full_KNN__P1_Ratio",
+      "prep_name": "P1_Ratio_SMA",
+      "model_name": "M5_Huber_Full_KNN",
+      "complexity_rank": 5,
+      "is_baseline": false,
+      "causality_passed": true,
+      "mae_alarm": 4.548695869644879,
+      "bias": -0.6365342199509697,
+      "mae_h2": 4.449060114456265,
+      "p90_err": 11.005781938898078,
+      "max_err": 13.73,
+      "within_1m_pct": 22.22222222222222,
+      "miss_pct": 55.55555555555556,
+      "penalized_err": 35.440000000000005,
+      "composite_score": 5.810222356938935
+    },
+    {
+      "candidate_id": "M1_Limiar_Fisico__P3_LocalLin",
+      "prep_name": "P3_Ratio_LocalLin",
+      "model_name": "M1_Limiar_Fisico",
+      "complexity_rank": 1,
+      "is_baseline": false,
+      "causality_passed": true,
+      "mae_alarm": 5.23461483449784,
+      "bias": -2.4027035101942333,
+      "mae_h2": 3.8261006856636377,
+      "p90_err": 11.156047995018683,
+      "max_err": 12.740000000000002,
+      "within_1m_pct": 11.11111111111111,
+      "miss_pct": 66.66666666666666,
+      "penalized_err": 42.30222222222223,
+      "composite_score": 5.996347221951748
+    },
+    {
+      "candidate_id": "M2_Huber_Compact__P1_Ratio",
+      "prep_name": "P1_Ratio_SMA",
+      "model_name": "M2_Huber_Compact",
+      "complexity_rank": 2,
+      "is_baseline": false,
+      "causality_passed": true,
+      "mae_alarm": 6.392999293117221,
+      "bias": 0.28279742180412193,
+      "mae_h2": 6.151231334824705,
+      "p90_err": 12.366726736727154,
+      "max_err": 15.73,
+      "within_1m_pct": 22.22222222222222,
+      "miss_pct": 77.77777777777779,
+      "penalized_err": 48.44111111111111,
+      "composite_score": 7.515214394351453
+    },
+    {
+      "candidate_id": "M2_Huber_Compact__P2_Log",
+      "prep_name": "P2_Log_SMA",
+      "model_name": "M2_Huber_Compact",
+      "complexity_rank": 2,
+      "is_baseline": false,
+      "causality_passed": true,
+      "mae_alarm": 6.442628210239591,
+      "bias": 0.46851543256659767,
+      "mae_h2": 6.257306174953424,
+      "p90_err": 12.176805999622776,
+      "max_err": 15.23,
+      "within_1m_pct": 22.22222222222222,
+      "miss_pct": 77.77777777777779,
+      "penalized_err": 48.385555555555555,
+      "composite_score": 7.533867157530378
+    },
+    {
+      "candidate_id": "M6_Huber_Onset__P1_Ratio",
+      "prep_name": "P1_Ratio_SMA",
+      "model_name": "M6_Huber_Onset",
+      "complexity_rank": 6,
+      "is_baseline": false,
+      "causality_passed": true,
+      "mae_alarm": 8.042635896285892,
+      "bias": -0.5262529926029976,
+      "mae_h2": 7.484396520989211,
+      "p90_err": 17.018000000000004,
+      "max_err": 19.73,
+      "within_1m_pct": 11.11111111111111,
+      "miss_pct": 55.55555555555556,
+      "penalized_err": 37.61777777777778,
+      "composite_score": 9.67023690443971
+    }
+  ]
+}

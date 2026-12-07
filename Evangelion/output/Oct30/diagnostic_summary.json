@@ -1,0 +1,218 @@
+{
+  "recipe_name": "Oct30",
+  "objective_mode": "precisao",
+  "winner_id": "M4_Consenso_Huber_Limiar__P3",
+  "winner_prep": {
+    "name": "P3_Ratio_LocalLin",
+    "primary_channel": "red",
+    "baseline_window": [
+      0.5,
+      1.5
+    ],
+    "norm_mode": "ratio",
+    "smoother": "local_linear_1.0",
+    "despike": true
+  },
+  "winner_model_name": "M4_Consenso_Huber_Limiar",
+  "beat_fixed_clock": true,
+  "occam_applied": false,
+  "profile": {
+    "n_trials": 8,
+    "available_channels": [
+      "red",
+      "green",
+      "blue"
+    ],
+    "primary_channel": "red",
+    "primary_sign": 1.0,
+    "primary_gain_at_cut": 0.12343550015297233,
+    "primary_cv_at_cut_pct": 1.16226717224059,
+    "best_baseline_window": [
+      0.5,
+      1.5
+    ],
+    "cut_mean_rel": 18.14,
+    "cut_std_rel": 3.3533826205788095,
+    "cut_min_rel": 13.92,
+    "cut_max_rel": 25.51,
+    "n_days": 0,
+    "days_list": [],
+    "validation_mode": "LOO",
+    "quantization_step_min": 1.0,
+    "outlier_trials": [],
+    "onset_cv_pct": 40.46633251566973,
+    "use_onset_candidates": true,
+    "warnings": [
+      "Anotação de corte em minutos inteiros (resolução mínima de ±0,5 min).",
+      "Sem identificação de múltiplos dias/lotes: validação via LOO (validar depois em dia novo)."
+    ],
+    "channel_scores": {
+      "red": {
+        "mean_at_cut": 1.1234355001529723,
+        "std_at_cut": 0.013057322019574881,
+        "gain": 0.12343550015297233,
+        "cv_pct": 1.16226717224059,
+        "snr": 8.613722055469639,
+        "score": 0.24035624193277613
+      },
+      "green": {
+        "mean_at_cut": 1.1590993700066683,
+        "std_at_cut": 0.034972854945090004,
+        "gain": 0.1590993700066683,
+        "cv_pct": 3.0172438921167566,
+        "snr": 31.81987400133366,
+        "score": 0.18408235103320297
+      },
+      "blue": {
+        "mean_at_cut": 1.1650075255257375,
+        "std_at_cut": 0.041504854184619785,
+        "gain": 0.1650075255257375,
+        "cv_pct": 3.5626254144486946,
+        "snr": 33.0015051051475,
+        "score": 0.16332992132062527
+      }
+    }
+  },
+  "alerts": [
+    "Anotação de corte em minutos inteiros (resolução mínima de ±0,5 min).",
+    "Sem identificação de múltiplos dias/lotes: validação via LOO (validar depois em dia novo)."
+  ],
+  "ranking": [
+    {
+      "candidate_id": "M4_Consenso_Huber_Limiar__P3",
+      "prep_name": "P3_Ratio_LocalLin",
+      "model_name": "M4_Consenso_Huber_Limiar",
+      "complexity_rank": 4,
+      "is_baseline": false,
+      "causality_passed": true,
+      "mae_alarm": 2.603652986899903,
+      "bias": 0.37365298689990256,
+      "mae_h2": 2.031130723528778,
+      "p90_err": 4.453456726639458,
+      "max_err": 5.98,
+      "within_1m_pct": 25.0,
+      "miss_pct": 75.0,
+      "penalized_err": 46.115,
+      "composite_score": 2.8018570558364764
+    },
+    {
+      "candidate_id": "M5_Huber_Full_KNN__P1_Ratio",
+      "prep_name": "P1_Ratio_SMA",
+      "model_name": "M5_Huber_Full_KNN",
+      "complexity_rank": 5,
+      "is_baseline": false,
+      "causality_passed": true,
+      "mae_alarm": 2.5312499999999996,
+      "bias": -0.13125000000000098,
+      "mae_h2": 2.369200043692453,
+      "p90_err": 4.4270000000000005,
+      "max_err": 6.73,
+      "within_1m_pct": 37.5,
+      "miss_pct": 62.5,
+      "penalized_err": 38.83125,
+      "composite_score": 2.8617850131077356
+    },
+    {
+      "candidate_id": "M6_Huber_Onset__P1_Ratio",
+      "prep_name": "P1_Ratio_SMA",
+      "model_name": "M6_Huber_Onset",
+      "complexity_rank": 6,
+      "is_baseline": false,
+      "causality_passed": true,
+      "mae_alarm": 2.6011477453208136,
+      "bias": 0.8611477453208134,
+      "mae_h2": 2.78400474857949,
+      "p90_err": 6.14342737379656,
+      "max_err": 6.48,
+      "within_1m_pct": 37.5,
+      "miss_pct": 75.0,
+      "penalized_err": 45.870000000000005,
+      "composite_score": 3.364460771993566
+    },
+    {
+      "candidate_id": "M0_Relogio_Fixo__P1",
+      "prep_name": "P1_Ratio_SMA",
+      "model_name": "M0_Relogio_Fixo",
+      "complexity_rank": 0,
+      "is_baseline": true,
+      "causality_passed": true,
+      "mae_alarm": 2.9637499999999997,
+      "bias": -0.943750000000001,
+      "mae_h2": 2.9275000000000007,
+      "p90_err": 5.250999999999998,
+      "max_err": 8.73,
+      "within_1m_pct": 12.5,
+      "miss_pct": 50.0,
+      "penalized_err": 31.95375,
+      "composite_score": 3.4103249999999994
+    },
+    {
+      "candidate_id": "M2_Huber_Compact__P2_Log",
+      "prep_name": "P2_Log_SMA",
+      "model_name": "M2_Huber_Compact",
+      "complexity_rank": 2,
+      "is_baseline": false,
+      "causality_passed": true,
+      "mae_alarm": 3.1562499999999996,
+      "bias": -0.19375000000000098,
+      "mae_h2": 2.740617599694853,
+      "p90_err": 5.225999999999998,
+      "max_err": 7.48,
+      "within_1m_pct": 0.0,
+      "miss_pct": 62.5,
+      "penalized_err": 39.175000000000004,
+      "composite_score": 3.445510279908455
+    },
+    {
+      "candidate_id": "M2_Huber_Compact__P1_Ratio",
+      "prep_name": "P1_Ratio_SMA",
+      "model_name": "M2_Huber_Compact",
+      "complexity_rank": 2,
+      "is_baseline": false,
+      "causality_passed": true,
+      "mae_alarm": 3.1926409308471553,
+      "bias": -0.09485906915284525,
+      "mae_h2": 2.7568914065613166,
+      "p90_err": 5.604789212744071,
+      "max_err": 7.48,
+      "within_1m_pct": 0.0,
+      "miss_pct": 62.5,
+      "penalized_err": 39.143750000000004,
+      "composite_score": 3.544345729940787
+    },
+    {
+      "candidate_id": "M3_KNN_Trajetoria__P1_Ratio",
+      "prep_name": "P1_Ratio_SMA",
+      "model_name": "M3_KNN_Trajetoria",
+      "complexity_rank": 3,
+      "is_baseline": false,
+      "causality_passed": true,
+      "mae_alarm": 3.1284034336830717,
+      "bias": -0.4090965663169288,
+      "mae_h2": 2.6242164022349885,
+      "p90_err": 6.895059228625202,
+      "max_err": 9.48,
+      "within_1m_pct": 50.0,
+      "miss_pct": 62.5,
+      "penalized_err": 39.26875,
+      "composite_score": 3.7304784832370728
+    },
+    {
+      "candidate_id": "M1_Limiar_Fisico__P3_LocalLin",
+      "prep_name": "P3_Ratio_LocalLin",
+      "model_name": "M1_Limiar_Fisico",
+      "complexity_rank": 1,
+      "is_baseline": false,
+      "causality_passed": true,
+      "mae_alarm": 4.734999999999999,
+      "bias": -3.662500000000001,
+      "mae_h2": 1.5673628565176634,
+      "p90_err": 10.03,
+      "max_err": 15.98,
+      "within_1m_pct": 12.5,
+      "miss_pct": 37.5,
+      "penalized_err": 26.698750000000004,
+      "composite_score": 4.843708856955299
+    }
+  ]
+}

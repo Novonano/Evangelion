@@ -1,0 +1,21 @@
+{
+  "despike": true,
+  "baseline_window": [
+    0.15,
+    0.75
+  ],
+  "norm_mode": "ratio",
+  "smoother": "sma_1.2",
+  "model_family": "huber",
+  "feature_subset": "compact",
+  "target_mode": "direct_cut",
+  "alpha": 2.0,
+  "epsilon": 1.35,
+  "near_cut_weight": 1.0,
+  "train_t_min": 4.0,
+  "onset_frac": 0.06,
+  "knn_blend": 0.0,
+  "phys_blend": 0.0,
+  "knn_k": 3,
+  "margin_min": 0.0
+}
