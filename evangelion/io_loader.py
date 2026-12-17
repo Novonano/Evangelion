@@ -41,6 +41,8 @@ def _normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
         cl = str(c).strip().lower()
         if cl in {"t(min)", "time_min", "tempo", "time", "t"}:
             col_map[c] = "time_min"
+        elif cl in {"time_s", "t(s)", "tempo_s"}:
+            col_map[c] = "time_s"
         elif cl in {"red", "r", "vermelho"}:
             col_map[c] = "red"
         elif cl in {"green", "g", "verde"}:
@@ -54,6 +56,9 @@ def _normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
 
 def _clean_series_df(df: pd.DataFrame) -> tuple[pd.DataFrame, tuple[str, ...], float | None]:
     df = _normalize_columns(df)
+    if "time_min" not in df.columns and "time_s" in df.columns:
+        df = df.copy()
+        df["time_min"] = pd.to_numeric(df["time_s"], errors="coerce") / 60.0
     cut_from_marker: float | None = None
     if "cut_marker" in df.columns:
         marked = df.loc[df["cut_marker"].notna()]
@@ -92,7 +97,7 @@ def _read_tabular_series(path: Path) -> pd.DataFrame:
     sep = ";"
     for i, line in enumerate(lines[:20]):
         s = line.strip()
-        if any(k in s.lower() for k in ("t(min)", "time_min", "tempo")):
+        if any(k in s.lower() for k in ("t(min)", "time_min", "time_s", "t(s)", "tempo")):
             header_idx = i
             sep = ";" if s.count(";") >= s.count(",") else ","
             break

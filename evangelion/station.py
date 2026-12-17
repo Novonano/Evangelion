@@ -26,6 +26,7 @@ import numpy as np
 import pandas as pd
 
 from evangelion.io_loader import SeriesTrial, load_recipe_folder
+from evangelion.preprocessing import detect_plate_insertion_causal
 from evangelion.router import RecipeBundle, RecipeRouter, _simulate_trial
 
 
@@ -75,11 +76,13 @@ class EvangelionStation:
         self._origin_s: float = 0.0
         self._active_rows: list[list[float]] = []
         self._active_bundle: RecipeBundle | None = None
+        self._active_red_baseline: float | None = None
         self._last_infer_s: float = -1e9
         self._lot_cache: dict[str, list[list[float]]] = {}
 
         # Estado de simulação local para geração de amostras RGB em tempo real
         self._sim_curve: np.ndarray | None = None  # colunas: [t_s, r, g, b]
+        self._sim_channels: tuple[str, ...] = ("red", "green", "blue")
         self._sim_scale: float = 1.0
         self._sim_rng = np.random.default_rng()
         self._sim_index: dict[str, int] = {}
@@ -376,12 +379,24 @@ class EvangelionStation:
         if candidate_lots:
             idx = self._sim_index.get(recipe_id, 0) % len(candidate_lots)
             self._sim_index[recipe_id] = idx + 1
-            rows = self._load_lot_rows(candidate_lots[idx])
+            chosen_id = candidate_lots[idx]
+            rows = self._load_lot_rows(chosen_id)
             if len(rows) >= 20:
-                self._sim_curve = np.asarray(rows, dtype=float)
+                arr = np.asarray(rows, dtype=float)
+                lot_meta = self.db["lots"][chosen_id]
+                stored_ch = lot_meta.get("channels")
+                if stored_ch:
+                    sim_ch = tuple(c for c in ("red", "green", "blue") if c in stored_ch)
+                else:
+                    sim_ch = tuple(
+                        c for c, col_i in (("red", 1), ("green", 2), ("blue", 3)) if np.any(arr[:, col_i] > 0)
+                    )
+                self._sim_curve = arr
+                self._sim_channels = sim_ch or ("red", "green", "blue")
                 self._sim_scale = float(self._sim_rng.uniform(0.96, 1.04))
                 return
         self._sim_curve = None
+        self._sim_channels = ("red", "green", "blue")
         self._sim_scale = 1.0
 
     def generate_sample(self, now_s: float) -> tuple[float, float, float]:
@@ -389,6 +404,7 @@ class EvangelionStation:
         with self._lock:
             elapsed = max(0.0, now_s - self._origin_s)
             curve = self._sim_curve
+            sim_ch = self._sim_channels
             scale = self._sim_scale
 
         if curve is not None and len(curve) >= 2:
@@ -399,11 +415,10 @@ class EvangelionStation:
             g = float(np.interp(t_clamped, t_col, curve[:, 2]))
             b = float(np.interp(t_clamped, t_col, curve[:, 3]))
             noise = self._sim_rng.normal(1.0, 0.0025, size=3)
-            r = max(1.0, r * float(noise[0])) if r > 0 else 0.0
-            g = max(1.0, g * float(noise[1])) if g > 0 else 0.0
-            b = max(1.0, b * float(noise[2])) if b > 0 else 0.0
-            # Garante canais positivos para sinal válido na bancada
-            return (max(1.0, r), max(1.0, g), max(1.0, b))
+            r = max(1.0, r * float(noise[0])) if ("red" in sim_ch and r > 0) else 0.0
+            g = max(1.0, g * float(noise[1])) if ("green" in sim_ch and g > 0) else 0.0
+            b = max(1.0, b * float(noise[2])) if ("blue" in sim_ch and b > 0) else 0.0
+            return (r, g, b)
 
         # Curva sintética padrão quando a receita ainda não possui séries reais
         progress = 1.0 / (1.0 + math.exp(-(elapsed - 750.0) / 150.0))
@@ -412,6 +427,17 @@ class EvangelionStation:
         g = 420.0 + 90.0 * progress + 4.0 * drift
         b = 760.0 + 210.0 * progress + 6.0 * drift
         return (r, g, b)
+
+    @staticmethod
+    def _bundle_red_baseline(bundle: RecipeBundle | None) -> float | None:
+        if bundle is None or "red" not in bundle.profile.available_channels:
+            return None
+        vals: list[float] = []
+        for row in bundle.validation_per_trial:
+            sub = row.get("sub_full")
+            if sub is not None and "red_clean" in sub.columns and len(sub) > 0:
+                vals.append(float(np.median(sub["red_clean"].iloc[: min(15, len(sub))])))
+        return float(np.median(vals)) if vals else None
 
     # ------------------------------------------------------------------
     # Aquisição e inferência causal em tempo real
@@ -430,49 +456,110 @@ class EvangelionStation:
                 lot["state"] = "storage_error"
                 self._running = ""
                 self._active_bundle = None
+                self._active_red_baseline = None
                 self._persist()
                 return
 
             lot["count"] = len(self._active_rows)
             lot["end"] = t_s
-            good = r > 0 and g > 0 and b > 0
+            ch_vals = {"red": r, "green": g, "blue": b}
+            if self._active_bundle is not None and self._active_bundle.profile.available_channels:
+                req_channels = tuple(self._active_bundle.profile.available_channels)
+            elif lot.get("channels"):
+                req_channels = tuple(lot["channels"])
+            else:
+                req_channels = ()
+
+            if req_channels:
+                good = all(ch_vals[ch] > 0 for ch in req_channels)
+            else:
+                good = r > 0 or g > 0 or b > 0
+
             if not good:
                 lot["faults"] = int(lot.get("faults", 0)) + 1
                 lot["sensor_ok"] = False
             else:
                 lot["sensor_ok"] = True
+                if not lot.get("channels"):
+                    lot["channels"] = [ch for ch in ("red", "green", "blue") if ch_vals[ch] > 0]
                 self._maybe_infer_locked(lot, t_s)
             self._check_duration_locked(now_s)
 
     def _maybe_infer_locked(self, lot: dict[str, Any], t_s: float) -> None:
         if self._active_bundle is None:
             return
+        # Após disparar o alerta de corte, congela previsão e faixa (sem deriva pós-corte)
+        if float(lot.get("alarm", -1.0)) >= 0.0:
+            lot["stage"] = "CORTE"
+            return
         if len(self._active_rows) < 6 or (t_s - self._last_infer_s) < 5.0:
             return
         self._last_infer_s = t_s
         arr = np.asarray(self._active_rows, dtype=float)
-        prefix_df = pd.DataFrame(
-            {
-                "time_min": arr[:, 0] / 60.0,
-                "red": arr[:, 1],
-                "green": arr[:, 2],
-                "blue": arr[:, 3],
-            }
-        )
+        t_min_arr = arr[:, 0] / 60.0
+        t0_min = float(t_min_arr[0])
+        t_now_min = float(t_min_arr[-1])
+
+        avail_ch = tuple(self._active_bundle.profile.available_channels) or ("red", "green", "blue")
+        col_idx = {"red": 1, "green": 2, "blue": 3}
+        df_data: dict[str, Any] = {"time_min": t_min_arr}
+        for ch in avail_ch:
+            df_data[ch] = arr[:, col_idx[ch]]
+        prefix_df = pd.DataFrame(df_data)
+
+        # Guarda de inserção de placa e warmup idêntica ao _simulate_trial do RecipeRouter
+        if "red" in prefix_df.columns:
+            t_plate, start_idx = detect_plate_insertion_causal(prefix_df)
+            if start_idx == 0 and self._active_red_baseline is not None:
+                red_vals = prefix_df["red"].to_numpy(dtype=float)
+                r_init = float(np.median(red_vals[: min(5, len(red_vals))]))
+                expected_thr: float | None = None
+                if r_init < 2000.0:
+                    expected_thr = 3000.0
+                elif 3500.0 <= r_init <= 5500.0:
+                    expected_thr = 2.5 * r_init
+                if expected_thr is not None and self._active_red_baseline >= expected_thr:
+                    # Aguarda a inserção física da placa antes de iniciar previsões
+                    return
+        else:
+            t_plate = t0_min
+
+        t_start_min = max(t0_min + 4.0, t_plate + 2.0)
+        if t_now_min < t_start_min:
+            return
+
         try:
             fc = self._active_bundle.predict_realtime(prefix_df)
         except Exception:
             return
 
-        lot["forecast"] = round(float(fc.point_min * 60.0), 2)
-        lot["forecast_low"] = round(float(fc.low_min * 60.0), 2)
-        lot["forecast_high"] = round(float(fc.high_min * 60.0), 2)
-        lot["stage"] = str(fc.stage)
+        if not (np.isfinite(fc.point_min) and np.isfinite(fc.low_min) and np.isfinite(fc.high_min)):
+            return
+        if fc.point_min < 0.0:
+            return
+
+        point_s = round(float(fc.point_min * 60.0), 2)
+        low_s = round(max(0.0, float(fc.low_min * 60.0)), 2)
+        high_s = round(max(low_s, float(fc.high_min * 60.0)), 2)
+        lot["forecast"] = point_s
+        lot["forecast_low"] = low_s
+        lot["forecast_high"] = high_s
+
         if fc.pre_alert_triggered and float(lot.get("pre_alert", -1.0)) < 0:
             lot["pre_alert"] = round(t_s, 2)
         if fc.alarm_triggered and float(lot.get("alarm", -1.0)) < 0:
             lot["alarm"] = round(t_s, 2)
+            lot["stage"] = "CORTE"
             self._persist()
+            return
+
+        # Mantém estágio monotônico uma vez disparado pré-alerta ou alerta
+        if float(lot.get("alarm", -1.0)) >= 0:
+            lot["stage"] = "CORTE"
+        elif float(lot.get("pre_alert", -1.0)) >= 0:
+            lot["stage"] = "PRE_ALERTA"
+        else:
+            lot["stage"] = str(fc.stage)
 
     def _check_duration_locked(self, now_s: float) -> None:
         if not self._running:
@@ -484,6 +571,7 @@ class EvangelionStation:
             self._running = ""
             self._active_rows = []
             self._active_bundle = None
+            self._active_red_baseline = None
             self._persist()
 
     def tick(self, now_s: float) -> None:
@@ -571,13 +659,33 @@ class EvangelionStation:
             ver_dir = self.output_dir / safe_r / f"v{job['version_num']}"
             latest_dir = self.output_dir / safe_r
             pkl_path = bundle.save(ver_dir)
-            bundle.save(latest_dir)
+            latest_dir.mkdir(parents=True, exist_ok=True)
+            for item in ver_dir.iterdir():
+                if item.is_file():
+                    shutil.copy2(item, latest_dir / item.name)
 
             win = next(c for c in bundle.ranking if c.candidate_id == bundle.winner_id)
             tol_s = float(job["recipe_snapshot"]["tol"])
+            cov_req = float(job["recipe_snapshot"].get("coverage", 1.0))
+            within_req = float(job["recipe_snapshot"].get("within", 0.8))
             abs_errs_s = [float(r["abs_err_min"]) * 60.0 for r in bundle.validation_per_trial]
             within_tol = float(np.mean([e <= tol_s for e in abs_errs_s])) if abs_errs_s else 0.0
-            coverage = float(np.mean([float(r["abs_err_min"]) < 59.0 for r in bundle.validation_per_trial])) if bundle.validation_per_trial else 0.0
+            coverage = (
+                float(
+                    np.mean(
+                        [bool(r.get("alarm_triggered", not r.get("missed_before_cut", False))) for r in bundle.validation_per_trial]
+                    )
+                )
+                if bundle.validation_per_trial
+                else 0.0
+            )
+            meets_criteria = (coverage + 1e-9 >= cov_req) and (within_tol + 1e-9 >= within_req)
+            alerts_list = list(bundle.alerts)
+            if not meets_criteria:
+                alerts_list.append(
+                    f"Critério da receita não atingido na validação: cobertura {coverage*100:.0f}% (meta {cov_req*100:.0f}%), "
+                    f"dentro de ±{tol_s:.0f}s: {within_tol*100:.0f}% (meta {within_req*100:.0f}%)."
+                )
 
             ranking_compact = [
                 {
@@ -629,7 +737,7 @@ class EvangelionStation:
                 "occam_applied": bool(bundle.occam_applied),
                 "router_best_id": bundle.router_best_id,
                 "router_best_score": round(float(bundle.router_best_score), 4),
-                "alerts": list(bundle.alerts),
+                "alerts": alerts_list,
                 "bundle_path": str(pkl_path),
                 "output_dir": str(ver_dir),
                 "calibration_ms": elapsed_ms,
@@ -639,12 +747,13 @@ class EvangelionStation:
                 "tolerance_s": tol_s,
                 "training_lot_ids": job["training_lot_ids"],
                 "annotations": job["revisions"],
-                "eligible": True,
+                "eligible": bool(meets_criteria),
                 "validation": {
                     "lots": int(bundle.profile.n_trials),
                     "days": int(bundle.profile.n_days),
                     "coverage": round(coverage, 4),
                     "within": round(within_tol, 4),
+                    "meets_criteria": bool(meets_criteria),
                     "within_1m_pct": round(float(win.within_1m_pct), 1),
                     "miss_pct": round(float(win.miss_pct), 1),
                     "mae_s": round(float(win.mae_alarm * 60.0), 2),
@@ -816,21 +925,41 @@ class EvangelionStation:
                     if prospective_trials:
                         bundle = RecipeBundle.load(bundle_path)
                         tol_s = float(r["tol"])
+                        cov_req = float(r.get("coverage", 1.0))
+                        within_req = float(r.get("within", 0.8))
                         abs_errs_s = []
                         hits = 0
+                        alarms = 0
                         for tr in prospective_trials:
                             sim_row, _ = _simulate_trial(bundle.model, tr)
                             err_s = float(sim_row["abs_err_min"]) * 60.0
                             abs_errs_s.append(err_s)
+                            if bool(sim_row.get("alarm_triggered", not sim_row.get("missed_before_cut", False))):
+                                alarms += 1
                             if err_s <= tol_s:
                                 hits += 1
+                        pros_cov = alarms / len(prospective_trials)
+                        pros_within = hits / len(prospective_trials)
+                        pros_meets = (pros_cov + 1e-9 >= cov_req) and (pros_within + 1e-9 >= within_req)
                         v["prospective"] = {
                             "lots": len(prospective_trials),
                             "hits": hits,
-                            "within": round(hits / len(prospective_trials), 4),
+                            "coverage": round(pros_cov, 4),
+                            "within": round(pros_within, 4),
                             "mae_s": round(float(np.mean(abs_errs_s)), 2),
+                            "meets_criteria": bool(pros_meets),
                             "exploratory": False,
                         }
+                        if not pros_meets:
+                            warn_msg = (
+                                f"Validação prospectiva abaixo dos critérios da receita "
+                                f"(cobertura {pros_cov*100:.0f}% vs {cov_req*100:.0f}%, "
+                                f"dentro de ±{tol_s:.0f}s: {pros_within*100:.0f}% vs {within_req*100:.0f}%)."
+                            )
+                            extra_reply["prospective_warning"] = warn_msg
+                            if warn_msg not in v.setdefault("alerts", []):
+                                v["alerts"].append(warn_msg)
+                        extra_reply["prospective_meets_criteria"] = bool(pros_meets)
                     else:
                         v["prospective"] = {"lots": 0, "exploratory": True}
 
@@ -867,8 +996,14 @@ class EvangelionStation:
                     self._origin_s = float(now_s)
                     self._active_rows = []
                     self._active_bundle = bundle
+                    self._active_red_baseline = self._bundle_red_baseline(bundle)
                     self._last_infer_s = -1e9
                     self._prepare_simulation_curve(recipe_id)
+                    lot_channels = (
+                        list(bundle.profile.available_channels)
+                        if (bundle is not None and bundle.profile.available_channels)
+                        else list(self._sim_channels)
+                    )
 
                     self.db["lots"][lot_id] = {
                         "recipe": recipe_id,
@@ -889,6 +1024,7 @@ class EvangelionStation:
                         "sensor_ok": False,
                         "faults": 0,
                         "synthetic": self._sim_curve is None,
+                        "channels": lot_channels,
                         "annotations": [],
                     }
 
@@ -907,6 +1043,7 @@ class EvangelionStation:
                     self._running = ""
                     self._active_rows = []
                     self._active_bundle = None
+                    self._active_red_baseline = None
 
                 else:
                     raise ValueError(f"Operação desconhecida: {op}")

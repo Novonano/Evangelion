@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 from websockets.asyncio.client import connect
 
+from evangelion.io_loader import load_recipe_folder
 from evangelion.station import EvangelionStation
 from evangelion.station_server import EvangelionStationServer
 
@@ -274,6 +275,9 @@ class TestEvangelionStation(unittest.TestCase):
                         rows = await cmd("read", lot=lot, **{"from": 0})
                         self.assertTrue(rows["ok"])
                         self.assertTrue(len(rows["rows"]) > 0)
+                        if len(rows["rows"]) >= 3:
+                            dts = np.diff([r[0] for r in rows["rows"]])
+                            self.assertLessEqual(float(np.median(dts)), 1.5)
                         self.assertTrue((await cmd("mark", lot=lot))["ok"])
                         self.assertTrue((await cmd("stop", lot=lot))["ok"])
                 finally:
@@ -281,6 +285,170 @@ class TestEvangelionStation(unittest.TestCase):
                     await srv_task
 
         asyncio.run(scenario())
+
+    def test_receitax_realtime_warmup_no_false_early_alarm(self) -> None:
+        if not RECEITAX_DIR.exists():
+            self.skipTest("input/ReceitaX indisponível")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            st = EvangelionStation(
+                data_dir=tmp_path / "data",
+                input_dir=EVANGELION_ROOT / "input",
+                output_dir=tmp_path / "out",
+                auto_import_input=True,
+            )
+            cal = st.handle(
+                {
+                    "op": "calibrate",
+                    "request": uuid.uuid4().hex,
+                    "key": "bancada",
+                    "recipe": "ReceitaX",
+                    "objective_mode": "precisao",
+                    "use_genetic": False,
+                },
+                now_s=0.0,
+            )
+            self.assertTrue(cal["ok"], cal)
+            rel = st.handle(
+                {
+                    "op": "release",
+                    "request": uuid.uuid4().hex,
+                    "key": "bancada",
+                    "recipe": "ReceitaX",
+                    "version": 1,
+                },
+                now_s=1.0,
+            )
+            self.assertTrue(rel["ok"], rel)
+            started = st.handle(
+                {
+                    "op": "start",
+                    "request": uuid.uuid4().hex,
+                    "recipe": "ReceitaX",
+                    "production": True,
+                    "duration": 2400,
+                },
+                now_s=10.0,
+            )
+            self.assertTrue(started["ok"], started)
+            lot_id = started["running"]
+
+            stage_order = {"AGUARDANDO": 0, "PRE_ALERTA": 1, "CORTE": 2}
+            max_stage = 0
+            frozen_after_alarm = None
+            for dt in range(0, 2100, 1):
+                t_now = 10.0 + dt
+                r, g, b = st.generate_sample(t_now)
+                st.sample(t_now, r, g, b)
+                lot = st.db["lots"][lot_id]
+                cur_stage = stage_order[lot["stage"]]
+                self.assertGreaterEqual(cur_stage, max_stage, f"Estágio regrediu em dt={dt}s")
+                max_stage = cur_stage
+                if dt < 240:
+                    # Durante pré-placa / warmup não pode disparar pré-alerta nem alarme
+                    self.assertLess(lot["pre_alert"], 0.0, f"Pré-alerta falso em dt={dt}s")
+                    self.assertLess(lot["alarm"], 0.0, f"Alarme falso em dt={dt}s")
+                if lot["forecast"] >= 0:
+                    self.assertGreaterEqual(lot["forecast_high"], lot["forecast_low"])
+                if lot["alarm"] >= 0:
+                    snap = (lot["forecast"], lot["forecast_low"], lot["forecast_high"])
+                    if frozen_after_alarm is None:
+                        frozen_after_alarm = snap
+                        self.assertLessEqual(lot["forecast_low"], lot["alarm"] + 1e-6)
+                        self.assertLessEqual(lot["alarm"], lot["forecast_high"] + 1e-6)
+                    else:
+                        self.assertEqual(snap, frozen_after_alarm, "Previsão/faixa não deve derivar no pós-corte")
+
+            final_lot = st.db["lots"][lot_id]
+            self.assertGreater(final_lot["forecast"], 600.0)
+            self.assertGreater(final_lot["alarm"], 900.0)
+            self.assertEqual(final_lot["stage"], "CORTE")
+            self.assertLessEqual(final_lot["forecast_low"], final_lot["alarm"] + 1e-6)
+            self.assertLessEqual(final_lot["alarm"], final_lot["forecast_high"] + 1e-6)
+
+    def test_single_channel_blue_only_station_and_time_s_csv_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            rec_dir = tmp_path / "in" / "ReceitaAzul"
+            rec_dir.mkdir(parents=True, exist_ok=True)
+            t_s = np.arange(0.0, 1800.0, 15.0)
+            meta_rows = []
+            for k in range(1, 6):
+                cut_min = 24.0 + 0.4 * k
+                b = 200.0 + 90.0 / (1.0 + np.exp(-((t_s / 60.0) - (cut_min - 6.0)) / 2.5))
+                # Salva diretamente no formato exportado pela estação/GUI (time_s em segundos!)
+                pd.DataFrame({"time_s": t_s, "blue": b}).to_csv(rec_dir / f"L{k}.csv", index=False)
+                meta_rows.append({"arquivo": f"L{k}.csv", "corte_min": cut_min})
+            pd.DataFrame(meta_rows).to_csv(rec_dir / "metadata.csv", index=False)
+
+            # 1. io_loader converte time_s -> time_min corretamente (sem erro de 60x)
+            loaded_trials = load_recipe_folder(rec_dir)
+            self.assertEqual(len(loaded_trials), 5)
+            self.assertAlmostEqual(float(loaded_trials[0].df["time_min"].iloc[-1]), float(t_s[-1]) / 60.0, places=3)
+            self.assertEqual(loaded_trials[0].channels, ("blue",))
+
+            # 2. Estação preserva monocanal Blue sem injetar R/G falsos nem acusar falha de sensor
+            st = EvangelionStation(
+                data_dir=tmp_path / "data",
+                input_dir=tmp_path / "in",
+                output_dir=tmp_path / "out",
+                auto_import_input=True,
+            )
+            cal = st.handle(
+                {
+                    "op": "calibrate",
+                    "request": uuid.uuid4().hex,
+                    "key": "bancada",
+                    "recipe": "ReceitaAzul",
+                    "objective_mode": "precisao",
+                    "use_genetic": False,
+                },
+                now_s=0.0,
+            )
+            self.assertTrue(cal["ok"], cal)
+            rel = st.handle(
+                {
+                    "op": "release",
+                    "request": uuid.uuid4().hex,
+                    "key": "bancada",
+                    "recipe": "ReceitaAzul",
+                    "version": 1,
+                },
+                now_s=1.0,
+            )
+            self.assertTrue(rel["ok"], rel)
+            started = st.handle(
+                {
+                    "op": "start",
+                    "request": uuid.uuid4().hex,
+                    "recipe": "ReceitaAzul",
+                    "production": True,
+                    "duration": 2000,
+                },
+                now_s=5.0,
+            )
+            self.assertTrue(started["ok"], started)
+            lot_id = started["running"]
+            for dt in range(0, 1700, 15):
+                t_now = 5.0 + dt
+                r, g, b = st.generate_sample(t_now)
+                self.assertEqual(r, 0.0)
+                self.assertEqual(g, 0.0)
+                self.assertGreater(b, 0.0)
+                st.sample(t_now, r, g, b)
+
+            lot = st.db["lots"][lot_id]
+            self.assertEqual(lot["faults"], 0)
+            self.assertTrue(lot["sensor_ok"])
+            self.assertEqual(lot["channels"], ["blue"])
+            self.assertGreater(lot["forecast"], 600.0)
+
+            self.assertTrue(st.handle({"op": "mark", "request": uuid.uuid4().hex, "lot": lot_id}, now_s=1710.0)["ok"])
+            self.assertTrue(st.handle({"op": "stop", "request": uuid.uuid4().hex, "lot": lot_id}, now_s=1711.0)["ok"])
+            tr = st._lot_to_trial(lot_id, st.db["lots"][lot_id])
+            self.assertIsNotNone(tr)
+            assert tr is not None
+            self.assertEqual(tr.channels, ("blue",))
 
 
 if __name__ == "__main__":

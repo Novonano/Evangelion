@@ -1,0 +1,31 @@
+{
+  "recipe": "Dec2",
+  "temperature": 35.0,
+  "rennet": 0.04,
+  "period_s": 1,
+  "version": 1,
+  "state": "closed",
+  "duration": 7200,
+  "count": 2099,
+  "end": 2148.0,
+  "alarm": 1744.2,
+  "pre_alert": 1570.8,
+  "forecast": 1781.19,
+  "forecast_low": 1736.34,
+  "forecast_high": 1826.04,
+  "stage": "CORTE",
+  "sensor_ok": true,
+  "faults": 0,
+  "synthetic": true,
+  "channels": [
+    "red",
+    "green",
+    "blue"
+  ],
+  "annotations": [
+    {
+      "s": 1758.0,
+      "source": "operator"
+    }
+  ]
+}

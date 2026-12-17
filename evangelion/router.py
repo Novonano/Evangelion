@@ -117,13 +117,17 @@ class RecipeBundle:
                 k: v for k, v in self.genetic_summary.items() if k not in {"history", "top_genomes_rows"}
             }
             (out / "best_genome.json").write_text(
-                json.dumps(self.genetic_summary["best_genome"], indent=2, ensure_ascii=False)
+                json.dumps(self.genetic_summary["best_genome"], indent=2, ensure_ascii=False),
+                encoding="utf-8",
             )
             pd.DataFrame(self.genetic_summary["history"]).to_csv(out / "genetic_history.csv", index=False)
             pd.DataFrame(self.genetic_summary["top_genomes_rows"]).to_csv(out / "top_genomes.csv", index=False)
             _plot_genetic_evolution(self, out / "evolucao_genetica.png")
 
-        (out / "diagnostic_summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False))
+        (out / "diagnostic_summary.json").write_text(
+            json.dumps(summary, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
         pd.DataFrame([asdict(c) for c in self.ranking]).to_csv(out / "candidates_ranking.csv", index=False)
         pd.DataFrame(
             [{k: v for k, v in r.items() if k not in {"forecasts", "sub_full"}} for r in self.validation_per_trial]
@@ -199,6 +203,7 @@ def _simulate_trial(model: EvangelionModel, trial: SeriesTrial) -> tuple[dict, l
         "abs_err_min": abs(sym_err),
         "mae_h2": mae_h2,
         "penalized_err_min": pen_err,
+        "alarm_triggered": alarm_any is not None,
         "missed_before_cut": alarm_pre is None,
         "forecasts": forecasts,
         "sub_full": sub_full,
@@ -648,7 +653,7 @@ def _write_markdown_report(bundle: RecipeBundle, path: Path) -> None:
     lines.append("- `recipe_bundle.pkl` — modelo treinado + pré-processamento + calibrador de intervalo pronto para inferência em tempo real")
     lines.append("- `diagnostic_summary.json` — diagnóstico e métricas em JSON")
     lines.append("- `ranking_candidatos.png` e `series_previsao_vs_anotado.png` — gráficos comparativos")
-    path.write_text("\n".join(lines))
+    path.write_text("\n".join(lines), encoding="utf-8")
 
 
 def _plot_ranking(bundle: RecipeBundle, path: Path) -> None:

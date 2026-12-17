@@ -30,12 +30,14 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStandardPaths>
+#include <QStyle>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTcpSocket>
 #include <QTextEdit>
 #include <QTextStream>
 #include <QTimer>
+#include <QUrl>
 #include <QUuid>
 #include <QVBoxLayout>
 #include <QWebSocket>
@@ -64,6 +66,7 @@ public:
     double h = 1.0;
     if (!data.isEmpty())
       h = std::max(h, data.back()[0].toDouble());
+    h = std::max(h, lot.value("pre_alert").toDouble(-1.0));
     h = std::max(h, lot.value("forecast").toDouble(-1.0));
     h = std::max(h, lot.value("forecast_high").toDouble(-1.0));
     h = std::max(h, lot.value("alarm").toDouble(-1.0));
@@ -74,8 +77,13 @@ public:
   }
 
   void mouseDoubleClickEvent(QMouseEvent *e) override {
-    if (mark && area().contains(e->position()))
-      mark((e->position().x() - area().left()) / area().width() * horizon());
+    if (!mark || !area().contains(e->position()))
+      return;
+    double tClick = (e->position().x() - area().left()) / area().width() * horizon();
+    double endS = lot.value("end").toDouble(-1.0);
+    if (endS > 0.0 && tClick > endS)
+      return;
+    mark(std::max(0.0, tClick));
   }
 
   void paintEvent(QPaintEvent *) override {
@@ -211,6 +219,50 @@ class Window : public QWidget {
     return ok;
   }
 
+  static QLabel *makePlotLegend() {
+    auto *lbl = new QLabel(
+        "<span style='color:#fd8882;font-weight:700;'>● Vermelho</span>"
+        "&nbsp;&nbsp;&nbsp;"
+        "<span style='color:#87dca3;font-weight:700;'>● Verde</span>"
+        "&nbsp;&nbsp;&nbsp;"
+        "<span style='color:#72bfff;font-weight:700;'>● Azul</span>"
+        "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;"
+        "<span style='color:#ffffff;font-weight:700;'>┆ Previsão de corte</span>"
+        "&nbsp;&nbsp;&nbsp;"
+        "<span style='color:#cfd8d4;font-weight:700;'>█ Faixa provável</span>"
+        "&nbsp;&nbsp;&nbsp;"
+        "<span style='color:#f5a623;font-weight:700;'>· Pré-alerta</span>"
+        "&nbsp;&nbsp;&nbsp;"
+        "<span style='color:#ffeb3b;font-weight:700;'>━ Alerta (cortar)</span>"
+        "&nbsp;&nbsp;&nbsp;"
+        "<span style='color:#ff55ff;font-weight:700;'>┆ Corte real</span>");
+    lbl->setTextFormat(Qt::RichText);
+    lbl->setWordWrap(true);
+    lbl->setStyleSheet(
+        "background:#182826;border-radius:8px;padding:7px 12px;font-size:12px;");
+    lbl->setToolTip(
+        "Vermelho / Verde / Azul: canais ópticos do sensor.\n"
+        "Previsão de corte (branco): instante estimado para o corte.\n"
+        "Faixa provável (sombreado): intervalo de incerteza que encolhe até o corte.\n"
+        "Pré-alerta (laranja): aviso antecipado (~3,5 min antes do corte).\n"
+        "Alerta (amarelo): comando de corte dentro da faixa prevista.\n"
+        "Corte real (magenta): marcação manual do operador ou anotação do ensaio.");
+    return lbl;
+  }
+
+  void updateStatusStyle(bool isConnected, bool isAlarm) {
+    if (status.property("connected").toBool() == isConnected &&
+        status.property("alarm").toBool() == isAlarm)
+      return;
+    status.setProperty("connected", isConnected);
+    status.setProperty("alarm", isAlarm);
+    if (status.style()) {
+      status.style()->unpolish(&status);
+      status.style()->polish(&status);
+    }
+    status.update();
+  }
+
   void stopLocalStation() {
     if (spawnedLocalStation &&
         stationProcess.state() != QProcess::NotRunning) {
@@ -339,6 +391,7 @@ class Window : public QWidget {
       double fcVal = l["forecast"].toDouble(-1);
       double fcLow = l["forecast_low"].toDouble(-1);
       double fcHigh = l["forecast_high"].toDouble(-1);
+      updateStatusStyle(true, alarmVal >= 0 || stage == "PRE_ALERTA");
       QString statusText;
       if (alarmVal >= 0) {
         statusText = QString(shown == recoveredLot
@@ -408,23 +461,34 @@ class Window : public QWidget {
           ++n;
           if (version.contains("winner_id") ||
               version["engine"].toString() == "evangelion") {
+            QString prepName = version["winner_prep"].toObject()["name"].toString();
             overview << QString(
-                            "v%1  ·  [%2] %3  ·  %4  ·  canal %5  ·  %6 lotes  "
-                            "·  MAE %7 s (%8 min)  ·  P90 %9 s  ·  <=1m %10%  "
-                            "·  Miss %11%  ·  Score %12")
+                            "v%1  ·  [%2/%3] %4  ·  %5  ·  canal %6  ·  %7 lotes  "
+                            "·  MAE %8 s (%9 min)  ·  h2 %10 min  ·  P90 %11 s  "
+                            "·  <=1m %12%  ·  ±%13s %14%  ·  Cob %15%  ·  Miss %16%  "
+                            "·  Score %17")
                             .arg(n)
                             .arg(version["winner_source"].toString("ROUTER"))
+                            .arg(version["objective_mode"].toString("precisao"))
                             .arg(version["winner_id"].toString())
                             .arg(version["validation_mode"].toString("LOO"))
                             .arg(version["primary_channel"].toString("?"))
                             .arg(score["lots"].toInt())
                             .arg(score["mae_s"].toDouble(), 0, 'f', 1)
                             .arg(score["mae_min"].toDouble(), 0, 'f', 2)
+                            .arg(score["mae_h2_min"].toDouble(), 0, 'f', 2)
                             .arg(score["p90_s"].toDouble(), 0, 'f', 1)
                             .arg(score["within_1m_pct"].toDouble(), 0, 'f', 0)
+                            .arg(version["tolerance_s"].toDouble(recipe["tol"].toDouble()), 0, 'f', 0)
+                            .arg(score["within"].toDouble() * 100.0, 0, 'f', 0)
+                            .arg(score["coverage"].toDouble() * 100.0, 0, 'f', 0)
                             .arg(score["miss_pct"].toDouble(), 0, 'f', 0)
                             .arg(score["composite_score"].toDouble(), 0, 'f',
                                  2);
+            if (!prepName.isEmpty())
+              overview << QString("    ↳ Pré-processamento: %1  ·  Relógio fixo superado: %2")
+                              .arg(prepName)
+                              .arg(version["beat_fixed_clock"].toBool(true) ? "SIM" : "NÃO");
             if (version["genetic"].isObject()) {
               auto ga = version["genetic"].toObject();
               overview << QString(
@@ -445,10 +509,15 @@ class Window : public QWidget {
               else
                 overview << QString(
                                 "    ↳ Validação prospectiva: %1/%2 lotes "
-                                "dentro da janela (MAE %3 s).")
+                                "dentro da janela (cob %3% · MAE %4 s)%5")
                                 .arg(pros["hits"].toInt())
                                 .arg(pros["lots"].toInt())
-                                .arg(pros["mae_s"].toDouble(), 0, 'f', 1);
+                                .arg(pros["coverage"].toDouble(1.0) * 100.0, 0, 'f', 0)
+                                .arg(pros["mae_s"].toDouble(), 0, 'f', 1)
+                                .arg(pros.contains("meets_criteria") &&
+                                             !pros["meets_criteria"].toBool()
+                                         ? " [ABAIXO DA META]"
+                                         : "");
             }
           } else {
             overview << QString("v%1  ·  %2  ·  %3 lotes  ·  cobertura %4%  ·  "
@@ -467,6 +536,31 @@ class Window : public QWidget {
         }
         if (!versions.isEmpty()) {
           auto latest = versions.last().toObject();
+          auto ranking = latest["ranking"].toArray();
+          if (!ranking.isEmpty()) {
+            overview << "";
+            overview << "Ranking da última calibração (Top candidatos Evangelion):";
+            int pos = 0;
+            QString winId = latest["winner_id"].toString();
+            for (auto rItem : ranking) {
+              auto c = rItem.toObject();
+              ++pos;
+              QString cid = c["candidate_id"].toString();
+              overview << QString(
+                              "  %1. [%2] %3%4  ·  Score %5  ·  MAE %6m  ·  h2 %7m  "
+                              "·  P90 %8m  ·  <=1m %9%  ·  Miss %10%")
+                              .arg(pos)
+                              .arg(c["source"].toString("ROUTER"))
+                              .arg(cid)
+                              .arg(cid == winId ? " ★" : "")
+                              .arg(c["composite_score"].toDouble(), 0, 'f', 2)
+                              .arg(c["mae_min"].toDouble(), 0, 'f', 2)
+                              .arg(c["mae_h2_min"].toDouble(), 0, 'f', 2)
+                              .arg(c["p90_min"].toDouble(), 0, 'f', 2)
+                              .arg(c["within_1m_pct"].toDouble(), 0, 'f', 0)
+                              .arg(c["miss_pct"].toDouble(), 0, 'f', 0);
+            }
+          }
           auto alerts = latest["alerts"].toArray();
           if (!alerts.isEmpty()) {
             overview << "";
@@ -547,6 +641,9 @@ class Window : public QWidget {
                     .arg(j["imported_lots"].toInt())
           : requestOp == "release" && j["exploratory"].toBool()
               ? "Versão liberada em modo exploratório"
+          : requestOp == "release" && !j["prospective_warning"].toString().isEmpty()
+              ? QString("Versão liberada com aviso: %1")
+                    .arg(j["prospective_warning"].toString())
               : "Operação concluída";
       status.setText(doneMsg);
       QMessageBox::information(this, "Estação", doneMsg);
@@ -573,11 +670,21 @@ class Window : public QWidget {
       QString line = stream.readLine().trimmed();
       if (line.isEmpty())
         continue;
-      QString lower = line.toLower();
-      if (lower.contains("time_s") || lower.contains("t(min)") ||
-          lower.contains("time_min") || lower.contains("tempo")) {
+      QChar candSep = line.count(';') >= line.count(',') ? ';' : ',';
+      QStringList cols = line.split(candSep);
+      bool hasTimeCol = false;
+      for (const auto &rawCol : cols) {
+        QString col = rawCol.trimmed().toLower();
+        if (col == "time_s" || col == "t(s)" || col == "tempo_s" ||
+            col == "t(min)" || col == "time_min" || col == "tempo" ||
+            col == "time" || col == "t") {
+          hasTimeCol = true;
+          break;
+        }
+      }
+      if (hasTimeCol) {
         headerLine = line;
-        sep = line.count(';') >= line.count(',') ? ';' : ',';
+        sep = candSep;
         break;
       }
     }
@@ -590,9 +697,11 @@ class Window : public QWidget {
 
     QStringList header = headerLine.split(sep);
     int t = -1, r = -1, g = -1, b = -1;
+    int cStage = -1, cFc = -1, cFcLow = -1, cFcHigh = -1;
+    int cPre = -1, cAlarm = -1, cCut = -1;
     for (int i = 0; i < header.size(); ++i) {
       QString col = header[i].trimmed().toLower();
-      if (col == "time_s") {
+      if (col == "time_s" || col == "t(s)" || col == "tempo_s") {
         t = i;
         isMinutes = false;
       } else if (col == "t(min)" || col == "time_min" || col == "tempo" ||
@@ -605,6 +714,20 @@ class Window : public QWidget {
         g = i;
       } else if (col == "blue" || col == "b" || col == "azul") {
         b = i;
+      } else if (col == "stage" || col == "estagio") {
+        cStage = i;
+      } else if (col == "forecast_s" || col == "forecast") {
+        cFc = i;
+      } else if (col == "forecast_low_s" || col == "forecast_low") {
+        cFcLow = i;
+      } else if (col == "forecast_high_s" || col == "forecast_high") {
+        cFcHigh = i;
+      } else if (col == "pre_alert_s" || col == "pre_alert") {
+        cPre = i;
+      } else if (col == "alarm_s" || col == "alarm") {
+        cAlarm = i;
+      } else if (col == "cut_annotated_s" || col == "cut_s") {
+        cCut = i;
       }
     }
     if (t < 0 || (r < 0 && g < 0 && b < 0)) {
@@ -614,7 +737,20 @@ class Window : public QWidget {
       return;
     }
 
+    const bool hasDynamicState = (cStage >= 0 || cFc >= 0 || cFcLow >= 0 ||
+                                  cFcHigh >= 0 || cPre >= 0 || cAlarm >= 0 ||
+                                  cCut >= 0);
+
+    auto parseOptDouble = [](const QStringList &fields, int colIdx) -> double {
+      if (colIdx < 0)
+        return -1.0;
+      bool ok = false;
+      double val = fields.value(colIdx).trimmed().toDouble(&ok);
+      return ok ? val : -1.0;
+    };
+
     QVector<QJsonArray> rows;
+    QVector<Obj> frameLots;
     double last = -1;
     while (!stream.atEnd()) {
       QString line = stream.readLine().trimmed();
@@ -632,6 +768,24 @@ class Window : public QWidget {
       double gVal = g >= 0 ? fields.value(g).trimmed().toDouble() : 0.0;
       double bVal = b >= 0 ? fields.value(b).trimmed().toDouble() : 0.0;
       rows.append({seconds, rVal, gVal, bVal});
+      if (hasDynamicState) {
+        Obj frame;
+        frame["end"] = seconds;
+        frame["stage"] =
+            cStage >= 0 ? fields.value(cStage).trimmed() : QString("AGUARDANDO");
+        frame["forecast"] = parseOptDouble(fields, cFc);
+        frame["forecast_low"] = parseOptDouble(fields, cFcLow);
+        frame["forecast_high"] = parseOptDouble(fields, cFcHigh);
+        frame["pre_alert"] = parseOptDouble(fields, cPre);
+        frame["alarm"] = parseOptDouble(fields, cAlarm);
+        double cutS = parseOptDouble(fields, cCut);
+        if (cutS >= 0.0 && seconds >= cutS) {
+          QJsonArray anns;
+          anns.append(Obj{{"s", cutS}});
+          frame["annotations"] = anns;
+        }
+        frameLots.append(frame);
+      }
       last = seconds;
     }
     if (rows.isEmpty()) {
@@ -640,31 +794,130 @@ class Window : public QWidget {
     }
 
     QDialog d(this);
-    d.resize(900, 460);
+    d.resize(1040, 560);
     d.setWindowTitle("Reprodução • " + QFileInfo(path).fileName());
     QVBoxLayout layout(&d);
+
+    QLabel replayInfo;
+    replayInfo.setStyleSheet(
+        "background:#edf3ed;border-radius:10px;padding:10px 12px;"
+        "color:#345242;font-weight:600;");
+    layout.addWidget(&replayInfo);
+
     Plot chart;
-    QFile metadata(path + ".json");
-    if (metadata.open(QIODevice::ReadOnly))
-      chart.lot = QJsonDocument::fromJson(metadata.readAll()).object();
-    layout.addWidget(&chart);
+    Obj staticLot;
+    if (!hasDynamicState) {
+      QFile metadata(path + ".json");
+      if (metadata.open(QIODevice::ReadOnly))
+        staticLot = QJsonDocument::fromJson(metadata.readAll()).object();
+      chart.lot = staticLot;
+    }
+    layout.addWidget(&chart, 1);
+
+    layout.addWidget(makePlotLegend());
+
+    auto *controls = new QHBoxLayout;
+    controls->addWidget(new QLabel("Velocidade:"));
     QComboBox speed;
-    speed.addItems({"1", "10", "60", "120"});
-    speed.setCurrentText("60");
-    layout.addWidget(new QLabel("Velocidade de reprodução (×)"));
-    layout.addWidget(&speed);
+    const double totalDur = std::max(1.0, rows.back()[0].toDouble());
+    const double autoSpeed = std::max(1.0, totalDur / 60.0);
+    speed.addItem(
+        QString("~1 min (%1×)").arg(autoSpeed, 0, 'f', 1), autoSpeed);
+    speed.addItem("1× (tempo real)", 1.0);
+    speed.addItem("10×", 10.0);
+    speed.addItem("30×", 30.0);
+    speed.addItem("60×", 60.0);
+    speed.addItem("120×", 120.0);
+    speed.setCurrentIndex(totalDur >= 120.0 ? 0 : 2);
+    controls->addWidget(&speed);
+    QPushButton pauseBtn("Pausar");
+    QPushButton restartBtn("Reiniciar");
+    controls->addWidget(&pauseBtn);
+    controls->addWidget(&restartBtn);
+    controls->addStretch();
+    layout.addLayout(controls);
+
+    auto updateReplayInfo = [&](double curS) {
+      const Obj &l = chart.lot;
+      QString st = l["stage"].toString();
+      double al = l.value("alarm").toDouble(-1.0);
+      double pre = l.value("pre_alert").toDouble(-1.0);
+      double fc = l.value("forecast").toDouble(-1.0);
+      double lo = l.value("forecast_low").toDouble(-1.0);
+      double hi = l.value("forecast_high").toDouble(-1.0);
+      QString stateTxt;
+      if (al >= 0.0) {
+        stateTxt = QString("ALERTA DE CORTE aos %1 s (%2 min)")
+                       .arg(al, 0, 'f', 0)
+                       .arg(al / 60.0, 0, 'f', 2);
+      } else if (fc >= 0.0) {
+        stateTxt = QString("%1Corte previsto aos %2 s (%3 min)")
+                       .arg((st == "PRE_ALERTA" || pre >= 0.0) ? "PRÉ-ALERTA • "
+                                                               : "")
+                       .arg(fc, 0, 'f', 0)
+                       .arg(fc / 60.0, 0, 'f', 2);
+        if (lo >= 0.0 && hi > lo)
+          stateTxt += QString(" [%1–%2 s]").arg(lo, 0, 'f', 0).arg(hi, 0, 'f', 0);
+      } else {
+        stateTxt = "Em observação";
+      }
+      auto anns = l["annotations"].toArray();
+      if (!anns.isEmpty()) {
+        double cutS = anns.last().toObject()["s"].toDouble(-1.0);
+        if (cutS >= 0.0)
+          stateTxt += QString("   •   Corte real: %1 s (%2 min)")
+                          .arg(cutS, 0, 'f', 0)
+                          .arg(cutS / 60.0, 0, 'f', 2);
+      }
+      replayInfo.setText(
+          QString("Tempo de processo: %1 s (%2 min) / %3 min    •    %4")
+              .arg(curS, 0, 'f', 0)
+              .arg(curS / 60.0, 0, 'f', 2)
+              .arg(totalDur / 60.0, 0, 'f', 1)
+              .arg(stateTxt));
+    };
+
     QTimer timer;
-    double cursor = 0;
+    double cursor = 0.0;
+    bool paused = false;
+    updateReplayInfo(0.0);
+
+    connect(&pauseBtn, &QPushButton::clicked, &d, [&] {
+      paused = !paused;
+      pauseBtn.setText(paused ? "Retomar" : "Pausar");
+    });
+    connect(&restartBtn, &QPushButton::clicked, &d, [&] {
+      cursor = 0.0;
+      paused = false;
+      pauseBtn.setText("Pausar");
+      chart.data.clear();
+      chart.lot = hasDynamicState ? Obj{} : staticLot;
+      updateReplayInfo(0.0);
+      chart.update();
+      if (!timer.isActive())
+        timer.start(50);
+    });
     connect(&timer, &QTimer::timeout, &d, [&] {
-      cursor += .1 * speed.currentText().toInt();
+      if (paused)
+        return;
+      double mult = speed.currentData().toDouble();
+      if (mult <= 0.0)
+        mult = autoSpeed;
+      cursor += 0.05 * mult;
       while (chart.data.size() < rows.size() &&
-             rows[chart.data.size()][0].toDouble() <= cursor)
+             rows[chart.data.size()][0].toDouble() <= cursor) {
         chart.data.append(rows[chart.data.size()]);
+      }
+      if (!chart.data.isEmpty()) {
+        if (hasDynamicState)
+          chart.lot = frameLots[chart.data.size() - 1];
+        updateReplayInfo(chart.data.back()[0].toDouble());
+      }
       chart.update();
       if (chart.data.size() == rows.size())
         timer.stop();
     });
-    timer.start(100);
+    timer.start(50);
     d.exec();
   }
 
@@ -714,7 +967,7 @@ public:
 
   Window() {
     addr.setText("ws://127.0.0.1:8080/ws");
-    setWindowTitle("Ponto de corte • Evangelion");
+    setWindowTitle("Ponto de corte");
     resize(1280, 860);
     setMinimumSize(980, 720);
     setFont(QFont("Inter", 10));
@@ -752,13 +1005,10 @@ public:
     auto *top = new QHBoxLayout;
     outer->addLayout(top);
     auto *brand = new QVBoxLayout;
-    auto *eyebrow = new QLabel("NOVONANO   /   EVANGELION");
-    eyebrow->setObjectName("eyebrow");
     auto *title = new QLabel("Ponto de corte");
     title->setObjectName("title");
-    auto *subtitle = new QLabel("Monitoramento óptico da coalhada · Router causal & Genético");
+    auto *subtitle = new QLabel("Monitoramento óptico da coalhada");
     subtitle->setObjectName("subtitle");
-    brand->addWidget(eyebrow);
     brand->addWidget(title);
     brand->addWidget(subtitle);
     top->addLayout(brand);
@@ -770,7 +1020,7 @@ public:
     link.setObjectName("primary");
     top->addWidget(&status);
     status.setObjectName("status");
-    status.setText("Pronto para iniciar estação Evangelion");
+    status.setText("Desconectado");
     key.setText("bancada");
 
     auto *tabs = new QTabWidget;
@@ -851,11 +1101,7 @@ public:
               read();
             });
 
-    auto *legend = new QLabel(
-        "● Vermelho   ● Verde   ● Azul      ┆ previsão   ░ intervalo   · "
-        "pré-alerta   ━ alerta   ┆ corte anotado");
-    legend->setStyleSheet("color:#718078;padding:3px 4px;");
-    p->addWidget(legend);
+    p->addWidget(makePlotLegend());
 
     auto *h = row(p);
     h->addWidget(&lots);
@@ -981,6 +1227,12 @@ public:
     key.setToolTip("Necessária para criar receitas, importar pastas, calibrar, "
                    "liberar modelos e alterar a estação.");
     button(a, "Liberar ou restaurar versão", [&] {
+      if (key.text().isEmpty()) {
+        QMessageBox::information(
+            this, "Credencial necessária",
+            "Informe a credencial administrativa antes de liberar uma versão.");
+        return;
+      }
       bool ok;
       int v = QInputDialog::getInt(this, "Modelo", recipes.currentText(), 1, 1,
                                    10000, 1, &ok);
@@ -995,6 +1247,12 @@ public:
         f.write(QJsonDocument(catalog).toJson());
     });
     button(a, "Configurar intervalo de aquisição", [&] {
+      if (key.text().isEmpty()) {
+        QMessageBox::information(
+            this, "Credencial necessária",
+            "Informe a credencial administrativa antes de alterar o intervalo.");
+        return;
+      }
       bool ok;
       int interval = QInputDialog::getInt(
           this, "Sensor", "Intervalo entre amostras (s)", 1, 1, 10, 1, &ok);
@@ -1002,6 +1260,12 @@ public:
         send({{"op", "configure"}, {"period_s", interval}});
     });
     button(a, "Arquivar receita selecionada", [&] {
+      if (key.text().isEmpty()) {
+        QMessageBox::information(
+            this, "Credencial necessária",
+            "Informe a credencial administrativa antes de arquivar uma receita.");
+        return;
+      }
       if (QMessageBox::question(this, "Arquivar", recipes.currentText()) ==
           QMessageBox::Yes)
         send({{"op", "archive"}, {"recipe", recipes.currentText()}});
@@ -1085,6 +1349,7 @@ public:
 
     connect(&ws, &QWebSocket::connected, [&] {
       status.setText("Conectado");
+      updateStatusStyle(true, false);
       pending = false;
       refresh();
     });
@@ -1094,6 +1359,7 @@ public:
         lastAlarm = history[running].toObject()["alarm"].toDouble(-1);
       }
       status.setText(connecting ? "Fluxo interrompido" : "Desconectado");
+      updateStatusStyle(false, false);
       pending = false;
     });
     connect(&stationProcess, &QProcess::errorOccurred, this,

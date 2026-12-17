@@ -90,10 +90,16 @@ class EvangelionStationServer:
         while not self._stop_event.is_set():
             now = self.now_s()
             if self.station.active:
-                if (now - self._last_sample_s) >= self.station.period_s:
-                    r, g, b = self.station.generate_sample(now)
-                    self.station.sample(now, r, g, b)
-                    self._last_sample_s = now
+                period = float(self.station.period_s)
+                if self._last_sample_s < 0:
+                    self._last_sample_s = now - period
+                steps = 0
+                while self.station.active and (now - self._last_sample_s) >= period and steps < 64:
+                    next_t = self._last_sample_s + period
+                    r, g, b = self.station.generate_sample(next_t)
+                    self.station.sample(next_t, r, g, b)
+                    self._last_sample_s = next_t
+                    steps += 1
                 self.station.tick(now)
             sleep_s = max(0.05, min(0.5, 1.0 / self.speed))
             try:

@@ -198,9 +198,13 @@ class EvangelionModel:
         if (point_min - self.margin_min) <= t_now:
             alarm = True
         rem_hat = max(0.0, point_min - t_now)
-        hw = self.calibrator.half_width(rem_hat)
-        low_min = max(t_now, point_min - hw) if not alarm else max(t_plate, point_min - hw)
-        high_min = point_min + hw
+        hw = max(self.calibrator.half_width(rem_hat), 1.15 * self.margin_min)
+        if not alarm:
+            low_min = max(t_now, point_min - hw)
+            high_min = max(low_min, point_min + hw)
+        else:
+            low_min = max(t_plate, min(t_now, point_min - hw))
+            high_min = max(low_min, t_now, point_min + hw)
 
         pre_alert = (point_min - t_now <= self.pre_alert_lead_min) or alarm
         stage = "CORTE" if alarm else ("PRE_ALERTA" if pre_alert else "AGUARDANDO")
